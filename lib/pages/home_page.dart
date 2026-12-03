@@ -3,8 +3,11 @@ import 'package:flutter/material.dart';
 import '../models/location_model.dart';
 import '../models/weather_model.dart';
 import '../services/geocoding_service.dart';
+import '../services/gps_service.dart';
 import '../services/weather_service.dart';
 import '../widgets/simple_forecast_item.dart';
+import '../widgets/recommendation_nav.dart';
+import 'plant_match_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -21,6 +24,52 @@ class _HomePageState extends State<HomePage> {
   Future<List<LocationResult>>? _searchFuture;
   Future<TaniAirData>? _weatherFuture;
   LocationResult? _selectedLocation;
+  final GpsService _gpsService = GpsService();
+  bool _gpsLoading = false;
+  int _gpsAttempt = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _detectGps();
+    });
+  }
+
+  Future<void> _detectGps({bool showFeedback = false}) async {
+    if (_gpsLoading) return;
+    final attempt = ++_gpsAttempt;
+    setState(() => _gpsLoading = true);
+    try {
+      final location = await _gpsService.currentLocation();
+      if (!mounted || attempt != _gpsAttempt) return;
+      if (location != null) {
+        _selectLocation(location);
+      } else if (showFeedback) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Aktifkan GPS dan izinkan akses lokasi, atau cari lokasi secara manual.',
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted && attempt == _gpsAttempt && showFeedback) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Lokasi GPS belum tersedia. Silakan cari lokasi secara manual.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted && attempt == _gpsAttempt) {
+        setState(() => _gpsLoading = false);
+      }
+    }
+  }
 
   @override
   void dispose() {
@@ -33,9 +82,7 @@ class _HomePageState extends State<HomePage> {
 
     if (keyword.length < 2) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Ketik minimal 2 huruf nama daerah.'),
-        ),
+        const SnackBar(content: Text('Ketik minimal 2 huruf nama daerah.')),
       );
       return;
     }
@@ -43,12 +90,16 @@ class _HomePageState extends State<HomePage> {
     FocusScope.of(context).unfocus();
 
     setState(() {
+      _gpsAttempt++;
+      _gpsLoading = false;
       _searchFuture = _geocodingService.searchLocations(keyword);
     });
   }
 
   void _selectLocation(LocationResult location) {
     setState(() {
+      _gpsAttempt++;
+      _gpsLoading = false;
       _selectedLocation = location;
       _weatherFuture = _weatherService.fetchWeather(
         latitude: location.latitude,
@@ -59,6 +110,8 @@ class _HomePageState extends State<HomePage> {
 
   void _changeLocation() {
     setState(() {
+      _gpsAttempt++;
+      _gpsLoading = false;
       _selectedLocation = null;
       _weatherFuture = null;
       _searchFuture = null;
@@ -81,22 +134,16 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F8F2),
+      backgroundColor: const Color(0xFFF7F7F5),
       appBar: AppBar(
-        backgroundColor: const Color(0xFFF6F8F2),
+        backgroundColor: const Color(0xFFF7F7F5),
         surfaceTintColor: Colors.transparent,
         titleSpacing: 20,
         title: const Row(
           children: [
-            Icon(
-              Icons.eco_outlined,
-              color: Color(0xFF2E7D32),
-            ),
+            Icon(Icons.eco_outlined, color: Color(0xFF2E7D32)),
             SizedBox(width: 8),
-            Text(
-              'TaniAir',
-              style: TextStyle(fontWeight: FontWeight.w900),
-            ),
+            Text('TaniAir', style: TextStyle(fontWeight: FontWeight.w900)),
           ],
         ),
         actions: [
@@ -124,6 +171,8 @@ class _HomePageState extends State<HomePage> {
                 searchFuture: _searchFuture,
                 onSearch: _searchLocation,
                 onSelect: _selectLocation,
+                gpsLoading: _gpsLoading,
+                onGps: () => _detectGps(showFeedback: true),
               )
             : _WeatherDashboard(
                 key: const ValueKey('dashboard'),
@@ -142,6 +191,8 @@ class _LocationSearchView extends StatelessWidget {
   final Future<List<LocationResult>>? searchFuture;
   final VoidCallback onSearch;
   final ValueChanged<LocationResult> onSelect;
+  final bool gpsLoading;
+  final VoidCallback onGps;
 
   const _LocationSearchView({
     super.key,
@@ -149,6 +200,8 @@ class _LocationSearchView extends StatelessWidget {
     required this.searchFuture,
     required this.onSearch,
     required this.onSelect,
+    required this.gpsLoading,
+    required this.onGps,
   });
 
   @override
@@ -159,69 +212,118 @@ class _LocationSearchView extends StatelessWidget {
         Container(
           padding: const EdgeInsets.all(22),
           decoration: BoxDecoration(
-            color: const Color(0xFF1B5E20),
-            borderRadius: BorderRadius.circular(26),
+            color: Colors.black,
+            borderRadius: BorderRadius.circular(24),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(
-                Icons.agriculture_outlined,
-                size: 38,
-                color: Colors.white,
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1B5E20),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(
+                  Icons.location_on_outlined,
+                  size: 26,
+                  color: Colors.white,
+                ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 18),
               Text(
                 'Cari lokasi lahan Anda',
                 style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w900,
-                    ),
+                  color: Colors.white,
+                  fontWeight: FontWeight.w900,
+                  height: 1.1,
+                  letterSpacing: -0.4,
+                ),
               ),
               const SizedBox(height: 8),
               Text(
-                'Cukup ketik nama desa, kecamatan, atau kota. '
-                'TaniAir akan mencari lokasi dan membaca kondisi cuaca untuk Anda.',
+                'Gunakan lokasi saat ini atau cari nama daerah untuk '
+                'mengetahui kondisi lahan dan rekomendasi tanaman.',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Colors.white.withValues(alpha: 0.88),
-                      height: 1.45,
-                    ),
+                  color: Colors.white70,
+                  height: 1.45,
+                ),
               ),
             ],
           ),
         ),
         const SizedBox(height: 22),
+        Text(
+          'Lokasi lahan',
+          style: Theme.of(
+            context,
+          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
+        ),
+        const SizedBox(height: 10),
         TextField(
           controller: controller,
           textInputAction: TextInputAction.search,
           onSubmitted: (_) => onSearch(),
           decoration: InputDecoration(
-            hintText: 'Contoh: Pujon, Batu, Dau...',
-            prefixIcon: const Icon(Icons.search_rounded),
+            hintText: 'Cari desa, kecamatan, atau kota',
+            prefixIcon: const Icon(Icons.search_rounded, color: Colors.black54),
             suffixIcon: IconButton(
               tooltip: 'Cari',
               onPressed: onSearch,
-              icon: const Icon(Icons.arrow_forward_rounded),
+              icon: const Icon(
+                Icons.arrow_forward_rounded,
+                color: Colors.black,
+              ),
             ),
             filled: true,
             fillColor: Colors.white,
-            border: OutlineInputBorder(
+            enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(18),
-              borderSide: BorderSide.none,
+              borderSide: const BorderSide(color: Colors.black12),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(18),
+              borderSide: const BorderSide(
+                color: Color(0xFF1B5E20),
+                width: 1.5,
+              ),
+            ),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+          ),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 52,
+          child: FilledButton.icon(
+            onPressed: gpsLoading ? null : onGps,
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.black,
+              foregroundColor: Colors.white,
+              disabledBackgroundColor: const Color(0xFFE9E9E7),
+              disabledForegroundColor: Colors.black54,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+            ),
+            icon: gpsLoading
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Color(0xFF1B5E20),
+                    ),
+                  )
+                : const Icon(Icons.my_location, color: Color(0xFF76FF7A)),
+            label: Text(
+              gpsLoading ? 'Mendeteksi lokasi...' : 'Gunakan lokasi GPS',
+              style: const TextStyle(fontWeight: FontWeight.w800),
             ),
           ),
         ),
-        const SizedBox(height: 10),
-        Text(
-          'Tidak perlu mengetahui latitude atau longitude.',
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-        ),
-        const SizedBox(height: 22),
-        if (searchFuture == null)
-          const _SearchHint()
-        else
+        const SizedBox(height: 18),
+        if (searchFuture != null)
           FutureBuilder<List<LocationResult>>(
             future: searchFuture,
             builder: (context, snapshot) {
@@ -251,8 +353,8 @@ class _LocationSearchView extends StatelessWidget {
                   Text(
                     'Pilih lokasi yang sesuai',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w900,
-                        ),
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
                   const SizedBox(height: 10),
                   ...locations.map(
@@ -270,45 +372,11 @@ class _LocationSearchView extends StatelessWidget {
   }
 }
 
-class _SearchHint extends StatelessWidget {
-  const _SearchHint();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: const Color(0xFFE8F5E9),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: const Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            Icons.lightbulb_outline,
-            color: Color(0xFF2E7D32),
-          ),
-          SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              'Tips: jika nama daerah terlalu umum, tambahkan nama kabupaten atau kota. '
-              'Contoh: “Dau, Jawa Timur”.',
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _SearchError extends StatelessWidget {
   final String message;
   final VoidCallback onRetry;
 
-  const _SearchError({
-    required this.message,
-    required this.onRetry,
-  });
+  const _SearchError({required this.message, required this.onRetry});
 
   @override
   Widget build(BuildContext context) {
@@ -327,10 +395,7 @@ class _SearchError extends StatelessWidget {
             style: TextStyle(fontWeight: FontWeight.w900),
           ),
           const SizedBox(height: 6),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-          ),
+          Text(message, textAlign: TextAlign.center),
           const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: onRetry,
@@ -377,10 +442,7 @@ class _LocationTile extends StatelessWidget {
   final LocationResult location;
   final VoidCallback onTap;
 
-  const _LocationTile({
-    required this.location,
-    required this.onTap,
-  });
+  const _LocationTile({required this.location, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -389,10 +451,7 @@ class _LocationTile extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 10),
       color: Colors.white,
       child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 7,
-        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
         leading: const CircleAvatar(
           backgroundColor: Color(0xFFE8F5E9),
           foregroundColor: Color(0xFF2E7D32),
@@ -501,20 +560,33 @@ class _SuccessDashboard extends StatelessWidget {
                 child: Text(
                   location.shortAddress,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          RecommendationNav(
+            isPlantPage: false,
+            onWater: () {},
+            onPlants: () => Navigator.pushNamed(
+              context,
+              PlantMatchPage.routeName,
+              arguments: PlantMatchArguments(
+                location: location,
+                weatherData: data,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
           _MainRecommendationCard(data: recommendation),
           const SizedBox(height: 22),
           Text(
             'Kondisi hari ini',
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w900,
-                ),
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
           ),
           const SizedBox(height: 12),
           _SimpleConditionCard(
@@ -543,16 +615,16 @@ class _SuccessDashboard extends StatelessWidget {
           const SizedBox(height: 24),
           Text(
             'Beberapa jam ke depan',
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w900,
-                ),
+            style: Theme.of(
+              context,
+            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
           ),
           const SizedBox(height: 6),
           Text(
             'Ringkasan kondisi setiap sekitar 3 jam.',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
           const SizedBox(height: 12),
           SizedBox(
@@ -568,12 +640,8 @@ class _SuccessDashboard extends StatelessWidget {
           ),
           const SizedBox(height: 22),
           OutlinedButton.icon(
-            onPressed: () => _showTechnicalDetails(
-              context,
-              data,
-              analysis,
-              currentHour,
-            ),
+            onPressed: () =>
+                _showTechnicalDetails(context, data, analysis, currentHour),
             icon: const Icon(Icons.analytics_outlined),
             label: const Text('Lihat rincian data'),
           ),
@@ -584,8 +652,8 @@ class _SuccessDashboard extends StatelessWidget {
             'Data cuaca: Open-Meteo.com',
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),
@@ -632,8 +700,8 @@ class _SuccessDashboard extends StatelessWidget {
                 Text(
                   'Rincian data',
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.w900,
-                      ),
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 const Text(
@@ -673,9 +741,9 @@ class _SuccessDashboard extends StatelessWidget {
                 const SizedBox(height: 12),
                 Text(
                   'Catatan: kategori seperti “kering”, “penguapan tinggi”, dan rekomendasi penyiraman adalah indikator sederhana TaniAir untuk kebutuhan prototipe, bukan standar agronomi universal.',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        height: 1.5,
-                      ),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(height: 1.5),
                 ),
               ],
             ),
@@ -704,12 +772,13 @@ class _RecommendationViewData {
   });
 
   factory _RecommendationViewData.fromAnalysis(IrrigationAnalysis analysis) {
-    if (analysis.rainTotal12h >= 5 ||
-        analysis.maxRainProbability12h >= 80) {
+    if (analysis.rainTotal12h >= 5 || analysis.maxRainProbability12h >= 80) {
       return const _RecommendationViewData(
         action: 'TUNDA PENYIRAMAN',
-        explanation: 'Hujan diperkirakan cukup tinggi dalam beberapa jam ke depan.',
-        suggestion: 'Tunggu kondisi hujan dan periksa lahan kembali setelahnya.',
+        explanation:
+            'Hujan diperkirakan cukup tinggi dalam beberapa jam ke depan.',
+        suggestion:
+            'Tunggu kondisi hujan dan periksa lahan kembali setelahnya.',
         icon: Icons.umbrella_outlined,
         background: Color(0xFFE3F2FD),
         foreground: Color(0xFF0D47A1),
@@ -722,7 +791,8 @@ class _RecommendationViewData {
           action: 'PERLU DISIRAM',
           explanation:
               'Tanah diperkirakan cukup kering dan kehilangan air relatif tinggi.',
-          suggestion: 'Jika memungkinkan, lakukan penyiraman pada pagi atau sore hari.',
+          suggestion:
+              'Jika memungkinkan, lakukan penyiraman pada pagi atau sore hari.',
           icon: Icons.water_drop,
           background: Color(0xFFFFEBEE),
           foreground: Color(0xFFB71C1C),
@@ -732,7 +802,8 @@ class _RecommendationViewData {
           action: 'PERLU DISIRAM',
           explanation:
               'Tanah mulai kering dan hujan yang diperkirakan masih rendah.',
-          suggestion: 'Pertimbangkan penyiraman dan periksa kondisi tanah secara langsung.',
+          suggestion:
+              'Pertimbangkan penyiraman dan periksa kondisi tanah secara langsung.',
           icon: Icons.water_drop_outlined,
           background: Color(0xFFFFF3E0),
           foreground: Color(0xFFE65100),
@@ -742,7 +813,8 @@ class _RecommendationViewData {
           action: 'PANTAU DULU',
           explanation:
               'Kondisi tanah masih cukup, tetapi air diperkirakan lebih cepat menguap.',
-          suggestion: 'Pantau kembali beberapa jam lagi sebelum memutuskan menyiram.',
+          suggestion:
+              'Pantau kembali beberapa jam lagi sebelum memutuskan menyiram.',
           icon: Icons.visibility_outlined,
           background: Color(0xFFFFF8E1),
           foreground: Color(0xFF795548),
@@ -750,8 +822,10 @@ class _RecommendationViewData {
       case IrrigationLevel.safe:
         return const _RecommendationViewData(
           action: 'BELUM PERLU DISIRAM',
-          explanation: 'Kondisi tanah diperkirakan masih cukup lembap saat ini.',
-          suggestion: 'Tetap pantau perubahan cuaca dan kondisi tanaman di lahan.',
+          explanation:
+              'Kondisi tanah diperkirakan masih cukup lembap saat ini.',
+          suggestion:
+              'Tetap pantau perubahan cuaca dan kondisi tanaman di lahan.',
           icon: Icons.check_circle_outline,
           background: Color(0xFFE8F5E9),
           foreground: Color(0xFF1B5E20),
@@ -773,9 +847,7 @@ class _MainRecommendationCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: data.background,
         borderRadius: BorderRadius.circular(26),
-        border: Border.all(
-          color: data.foreground.withValues(alpha: 0.18),
-        ),
+        border: Border.all(color: data.foreground.withValues(alpha: 0.18)),
       ),
       child: Column(
         children: [
@@ -786,29 +858,25 @@ class _MainRecommendationCard extends StatelessWidget {
               color: data.foreground.withValues(alpha: 0.10),
               shape: BoxShape.circle,
             ),
-            child: Icon(
-              data.icon,
-              size: 38,
-              color: data.foreground,
-            ),
+            child: Icon(data.icon, size: 38, color: data.foreground),
           ),
           const SizedBox(height: 15),
           Text(
             data.action,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  color: data.foreground,
-                  fontWeight: FontWeight.w900,
-                ),
+              color: data.foreground,
+              fontWeight: FontWeight.w900,
+            ),
           ),
           const SizedBox(height: 10),
           Text(
             data.explanation,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                  color: data.foreground,
-                  height: 1.4,
-                ),
+              color: data.foreground,
+              height: 1.4,
+            ),
           ),
           const SizedBox(height: 14),
           Container(
@@ -860,23 +928,17 @@ class _SimpleConditionCard extends StatelessWidget {
               color: const Color(0xFFE8F5E9),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(
-              icon,
-              color: const Color(0xFF2E7D32),
-            ),
+            child: Icon(icon, color: const Color(0xFF2E7D32)),
           ),
           const SizedBox(width: 13),
           Expanded(
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.bodyLarge,
-            ),
+            child: Text(label, style: Theme.of(context).textTheme.bodyLarge),
           ),
           Text(
             value,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w900,
-                ),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
           ),
         ],
       ),
@@ -888,10 +950,7 @@ class _DetailRow extends StatelessWidget {
   final String label;
   final String value;
 
-  const _DetailRow({
-    required this.label,
-    required this.value,
-  });
+  const _DetailRow({required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) {
@@ -902,10 +961,7 @@ class _DetailRow extends StatelessWidget {
         children: [
           Expanded(child: Text(label)),
           const SizedBox(width: 18),
-          Text(
-            value,
-            style: const TextStyle(fontWeight: FontWeight.w900),
-          ),
+          Text(value, style: const TextStyle(fontWeight: FontWeight.w900)),
         ],
       ),
     );
@@ -964,15 +1020,12 @@ class _WeatherError extends StatelessWidget {
             Text(
               'Data ${location.name} belum berhasil dimuat',
               textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
             ),
             const SizedBox(height: 8),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-            ),
+            Text(message, textAlign: TextAlign.center),
             const SizedBox(height: 20),
             FilledButton.icon(
               onPressed: onRetry,
